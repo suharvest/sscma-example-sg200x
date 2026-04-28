@@ -553,4 +553,40 @@ bool AgeGenderRaceRunner::infer(const uint8_t* rgb888, int src_w, int src_h, int
     return parseOutputs(out);
 }
 
+bool AgeGenderRaceRunner::inferOnAlignedRgb(const uint8_t* aligned_rgb_96x96_packed, AgeGenderRaceResult& out) {
+    out = AgeGenderRaceResult{};
+    if (!inited_ || !engine_ || !aligned_rgb_96x96_packed) return false;
+
+    // Input must be 96x96 RGB packed (HWC, stride=96*3=288 bytes)
+    // Skip cropRgb, directly pack and run
+    packInput(aligned_rgb_96x96_packed);
+
+    ma_tensor_t tensor = {
+        .size = input_numel_ * elem_size(input_type_),
+        .is_physical = false,
+        .is_variable = false,
+    };
+    switch (input_type_) {
+        case MA_TENSOR_TYPE_F32:
+            tensor.data.data = input_f32_.data();
+            break;
+        case MA_TENSOR_TYPE_F16:
+        case MA_TENSOR_TYPE_BF16:
+            tensor.data.data = input_u16_.data();
+            break;
+        case MA_TENSOR_TYPE_S8:
+            tensor.data.data = input_s8_.data();
+            break;
+        case MA_TENSOR_TYPE_U8:
+            tensor.data.data = input_u8_.data();
+            break;
+        default:
+            return false;
+    }
+
+    engine_->setInput(0, tensor);
+    if (engine_->run() != MA_OK) return false;
+    return parseOutputs(out);
+}
+
 }  // namespace face_analysis
