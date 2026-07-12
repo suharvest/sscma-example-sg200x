@@ -1,8 +1,14 @@
 #!/bin/sh
 
+# Pre-removal script for retail-vision
+
 echo "Removing Retail Vision Application..."
 
-pkill -f retail-vision 2>/dev/null || true
+# Stop the service if running
+for script in /etc/init.d/[SK]92retail-vision; do
+    [ -x "$script" ] && "$script" stop 2>/dev/null || true
+done
+pkill -f /usr/local/bin/retail-vision 2>/dev/null || true
 
 echo "Retail Vision removed."
 
