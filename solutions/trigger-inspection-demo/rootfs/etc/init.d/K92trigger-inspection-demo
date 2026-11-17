@@ -55,7 +55,7 @@ stop_conflicting_services() {
         [ -x /etc/init.d/${prefix}91sscma-node ] && /etc/init.d/${prefix}91sscma-node stop 2>/dev/null || true
         [ -x /etc/init.d/${prefix}03node-red ] && /etc/init.d/${prefix}03node-red stop 2>/dev/null || true
     done
-    for svc in face-analysis detection-blur ppocr-reader retail-vision yolo-detector facemesh-reader weather-classifier fall-detection fitness-trainer depth-estimation region-motion microduck-pose-qa; do
+    for svc in face-analysis detection-blur ppocr-reader retail-vision yolo-detector facemesh-reader weather-classifier fall-detection fitness-trainer depth-estimation region-motion; do
         for script in /etc/init.d/[SK]*${svc}; do
             [ -x "$script" ] && "$script" stop 2>/dev/null || true
         done

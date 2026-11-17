@@ -180,7 +180,7 @@ done
 1. **绝对禁止 `kill -9`**：
    强杀持有 `/dev/cvi-vpss` 的进程会导致内核驱动的 Group 硬件句柄处于占用状态未释放，后续任何应用启动均会报 `CVI_VPSS_CreateGrp failed with -1073315836`。必须通过 `kill -15`（SIGTERM）或执行 `/etc/init.d/K92xxx stop` 优雅停止。
 2. **互斥停止机制**：
-   在任何应用的 `init.d` 启动脚本中，启动前必须执行 `stop` 逻辑检查并停止可能互斥占有相机的服务（`yolo-detector`, `microduck-pose-qa`, `trigger-inspection-demo`, `face-analysis` 等）。
+   在任何应用的 `init.d` 启动脚本中，启动前必须执行 `stop` 逻辑检查并停止可能互斥占有相机的服务（`yolo-detector`, `trigger-inspection-demo`, `face-analysis` 等）。
 3. **流式应用绝对严禁 `physical = true`**：
    在 `af::CameraOptions` 中默认保持 `physical = false`。SG2002 单核 1GHz 推理耗时（100~300ms）远大于相机帧间隔（33~100ms）。由于 Sophgo VPSS 驱动缺少带引用计数的持久锁帧接口，开启物理地址直传会导致硬件 DMA 覆写同一块 VB 环形池，产生严重的**图像撕裂与置信度跳变**。框架层的快速局部内存拷贝耗时仅 1~2ms，是保证生命周期安全的底线。
 4. **ION Carveout 内存池超限防护**：
