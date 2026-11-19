@@ -1,3 +1,4 @@
+#include <atomic>
 #include "ma_camera_sg200x.h"
 
 
@@ -135,16 +136,33 @@ int CameraSG200X::vpssCallback(void* pData, void* pArgs) {
         frame->data     = new uint8_t[f->u32Length[0] + f->u32Length[1] + f->u32Length[2]];
 
         uint32_t offset = 0;
+        bool mapped    = frame->size > 0;
         for (int i = 0; i < 3; i++) {
             if (f->u32Length[i]) {
                 // Cached mapping: memcpy from the default uncached mapping reads DRAM
                 // word by word. Invalidate first so the CPU sees what VPSS wrote.
-                f->pu8VirAddr[i] = (CVI_U8*)CVI_SYS_MmapCache(f->u64PhyAddr[i], f->u32Length[i]);
-                CVI_SYS_IonInvalidateCache(f->u64PhyAddr[i], f->pu8VirAddr[i], f->u32Length[i]);
-                memcpy(frame->data + offset, f->pu8VirAddr[i], f->u32Length[i]);
-                CVI_SYS_Munmap(f->pu8VirAddr[i], f->u32Length[i]);
+                // An abnormal frame (e.g. after an ISP fifo overflow) can carry a zero
+                // address or fail to map; drop it instead of faulting.
+                void* vir = f->u64PhyAddr[i] ? CVI_SYS_MmapCache(f->u64PhyAddr[i], f->u32Length[i]) : nullptr;
+                if (vir == nullptr) {
+                    mapped = false;
+                    break;
+                }
+                CVI_SYS_IonInvalidateCache(f->u64PhyAddr[i], vir, f->u32Length[i]);
+                memcpy(frame->data + offset, vir, f->u32Length[i]);
+                CVI_SYS_Munmap(vir, f->u32Length[i]);
                 offset += f->u32Length[i];
             }
+        }
+        if (!mapped) {
+            static std::atomic<uint32_t> dropped{0};
+            const uint32_t n = dropped.fetch_add(1, std::memory_order_relaxed);
+            if (n % 100 == 0) {
+                MA_LOGW(TAG, "drop frame: cannot map CH%d plane (%u dropped)", pstVencChnCfg->VencChn, n + 1);
+            }
+            delete[] frame->data;
+            delete frame;
+            return CVI_SUCCESS;
         }
     }
 
