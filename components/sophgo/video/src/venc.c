@@ -978,15 +978,18 @@ static void* Thread_Streaming_Proc(void* pArgs)
         timeoutVal.tv_usec = 80 * 1000;
         iTime = GetCurTimeInMsec();
         s32Ret = select(vencFd + 1, &readFds, NULL, NULL, &timeoutVal);
-        if (s32Ret < 0) {
-            if (errno == EINTR)
-                continue;
+        if (s32Ret < 0 && errno != EINTR) {
             APP_PROF_LOG_PRINT(LEVEL_ERROR, "VencChn(%d) select failed!\n", VencChn);
             break;
-        } else if (s32Ret == 0) {
+        } else if (s32Ret <= 0) {
             APP_PROF_LOG_PRINT(LEVEL_DEBUG, "VencChn(%d) select timeout %u ms \n",
                 VencChn, (GetCurTimeInMsec() - iTime));
-            continue;
+            // Unbound mode holds the VPSS frame it sent: going back to GetChnFrame here
+            // leaked one VB block per timeout until VPSS starved ("pipeline looks
+            // wedged"). Fall through to GetStream instead; it waits up to two frame
+            // periods for the encoder and the frame is released after it.
+            if (pastVencChnCfg->enBindMode != VENC_BIND_DISABLE)
+                continue;
         }
 
         // get stream
@@ -1000,7 +1003,10 @@ static void* Thread_Streaming_Proc(void* pArgs)
         ISP_EXP_INFO_S stExpInfo;
         memset(&stExpInfo, 0, sizeof(stExpInfo));
         CVI_ISP_QueryExposureInfo(0, &stExpInfo);
-        CVI_S32 timeout = (1000 * 2) / (stExpInfo.u32Fps / 100); // u32Fps = fps * 100
+        // u32Fps = fps * 100. During ISP errors it can read < 100; the integer
+        // division by zero does not trap on RISC-V and yields -1 (wait forever).
+        const CVI_U32 fps = stExpInfo.u32Fps / 100;
+        CVI_S32 timeout = fps > 0 ? (CVI_S32)((1000 * 2) / fps) : 2000;
         s32Ret = CVI_VENC_GetStream(VencChn, &stStream, timeout);
         if (pastVencChnCfg->enBindMode == VENC_BIND_DISABLE) {
             CVI_VPSS_ReleaseChnFrame(vpssGrp, vpssChn, &stVpssFrame);
