@@ -1,0 +1,10 @@
+#!/bin/sh
+
+# Pre-installation script for rehab-posture-analysis
+
+for script in /etc/init.d/[SK]92rehab-posture-analysis; do
+    [ -x "$script" ] && "$script" stop 2>/dev/null || true
+done
+pkill -TERM -f /usr/local/bin/rehab-posture-analysis 2>/dev/null || true
+
+exit 0

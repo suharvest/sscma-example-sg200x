@@ -1,0 +1,29 @@
+{
+  "id": "rehab-posture-analysis",
+  "name": "Rehab Posture Analysis",
+  "name_zh": "康复姿态分析",
+  "scene": "Health & Rehab",
+  "scene_zh": "健康康复",
+  "description": "On-device 33-keypoint BlazePose posture and joint kinematics analysis for rehabilitation assessment on SG2002.",
+  "description_zh": "基于 SG2002 的本地 33 关键点 BlazePose 姿态与关节运动学康复评估应用。",
+  "type": "native",
+  "init_script": "/etc/init.d/K92rehab-posture-analysis",
+  "image": "/apps/rehab-posture-analysis.png",
+  "rtsp_url": "rtsp://{host}:8554/live0",
+  "mqtt_topic": "recamera/rehab-posture-analysis/results",
+  "debug_ws": {
+    "port": 8001,
+    "video_path": "/",
+    "results_path": "/results"
+  },
+  "models": [
+    {
+      "name": "blazepose-33kpt",
+      "path": "/userdata/local/models/blazepose_33kpt_cv181x_int8.cvimodel",
+      "task": "pose"
+    }
+  ],
+  "default_model": "blazepose-33kpt",
+  "version": "1.0.0",
+  "author": "Seeed Studio"
+}

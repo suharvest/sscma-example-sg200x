@@ -1,0 +1,183 @@
+#!/bin/sh
+
+### BEGIN INIT INFO
+# Provides:          rehab-posture-analysis
+# Required-Start:    $network $local_fs
+# Required-Stop:     $network $local_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Rehab Posture Analysis -- 33-keypoint pose & kinematics
+### END INIT INFO
+
+# K-prefixed on purpose: gallery apps must NOT start at boot. Only the
+# supervisor's app_restore starts the single active application, because the
+# camera is exclusive and two apps racing for VPSS wedges the kernel.
+
+NAME=rehab-posture-analysis
+DAEMON=/usr/local/bin/rehab-posture-analysis
+PIDFILE=/var/run/$NAME.pid
+LOGFILE=/var/log/$NAME.log
+
+# Library paths required for CVI SDK
+export LD_LIBRARY_PATH=/mnt/system/lib:/mnt/system/usr/lib:/mnt/system/usr/lib/3rd:/mnt/system/lib/3rd:/lib:/usr/lib
+
+DAEMON_OPTS="-v"
+
+# Global reCamera config (MQTT_HOST, MQTT_PORT, ...)
+[ -f /etc/recamera.conf ] && . /etc/recamera.conf
+# Legacy app.conf if present (model, rtsp_port, mqtt_topic)
+[ -f /usr/share/rehab-posture-analysis/app.conf ] && . /usr/share/rehab-posture-analysis/app.conf
+# Solution-specific overrides
+[ -f /etc/rehab-posture-analysis.conf ] && . /etc/rehab-posture-analysis.conf
+
+[ -n "$MQTT_HOST" ] && DAEMON_OPTS="$DAEMON_OPTS --mqtt-host $MQTT_HOST"
+[ -n "$MQTT_PORT" ] && DAEMON_OPTS="$DAEMON_OPTS --mqtt-port $MQTT_PORT"
+
+MQTT_TOPIC="${MQTT_TOPIC:-${mqtt_topic:-recamera/rehab-posture-analysis/results}}"
+DAEMON_OPTS="$DAEMON_OPTS --mqtt-topic $MQTT_TOPIC"
+
+[ "$DEBUG_ENABLED" = "0" ] && DAEMON_OPTS="$DAEMON_OPTS --no-debug"
+[ -n "$DEBUG_PORT" ] && DAEMON_OPTS="$DAEMON_OPTS --debug-port $DEBUG_PORT"
+
+DEFAULT_MODEL="${model:-/userdata/local/models/blazepose_33kpt_cv181x_int8.cvimodel}"
+MODEL_OVERRIDE_FILE=/userdata/local/apps/rehab-posture-analysis.model
+MODEL="${MODEL_PATH:-$DEFAULT_MODEL}"
+if [ -f "$MODEL_OVERRIDE_FILE" ]; then
+    OVERRIDE=$(head -n 1 "$MODEL_OVERRIDE_FILE" 2>/dev/null)
+    if [ -n "$OVERRIDE" ] && [ -f "$OVERRIDE" ]; then
+        echo "Using model override: $OVERRIDE"
+        MODEL="$OVERRIDE"
+    else
+        echo "WARNING: model override file present but model not found: $OVERRIDE"
+    fi
+fi
+DAEMON_OPTS="$DAEMON_OPTS -m $MODEL"
+
+# The supervisor is deliberately NOT stopped: it is the app manager that
+# orchestrates starting and stopping this service.
+stop_conflicting_services() {
+    echo "Stopping conflicting services..."
+    for prefix in S K; do
+        [ -x /etc/init.d/${prefix}91sscma-node ] && /etc/init.d/${prefix}91sscma-node stop 2>/dev/null || true
+        [ -x /etc/init.d/${prefix}03node-red ] && /etc/init.d/${prefix}03node-red stop 2>/dev/null || true
+    done
+    for svc in yolo-detector fall-detection face-analysis detection-blur ppocr-reader retail-vision facemesh-reader weather-classifier microduck-pose-qa trigger-inspection-demo rebot-teleop face-recognition; do
+        for script in /etc/init.d/[SK]*${svc}; do
+            [ -x "$script" ] && "$script" stop 2>/dev/null || true
+        done
+    done
+    sleep 2
+}
+
+start() {
+    echo "Starting $NAME..."
+    if [ -f "$PIDFILE" ]; then
+        PID=$(cat "$PIDFILE" 2>/dev/null)
+        if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+            echo "$NAME is already running (PID: $PID)"
+            return 0
+        fi
+        rm -f "$PIDFILE"
+    fi
+
+    stop_conflicting_services
+
+    start-stop-daemon -S -b -m -p "$PIDFILE" -a /bin/sh -- -c "exec $DAEMON $DAEMON_OPTS >> $LOGFILE 2>&1"
+    if [ $? -ne 0 ]; then
+        echo "$NAME failed to start (start-stop-daemon error)"
+        rm -f "$PIDFILE"
+        return 1
+    fi
+
+    # Stability window: catch immediate fatal init errors (missing model, camera busy).
+    sleep 1
+    i=0
+    while [ $i -lt 3 ]; do
+        PID=$(cat "$PIDFILE" 2>/dev/null)
+        if [ -z "$PID" ] || [ ! -d "/proc/$PID" ]; then
+            echo "$NAME exited immediately after start"
+            rm -f "$PIDFILE"
+            return 1
+        fi
+        sleep 0.5
+        i=$((i + 1))
+    done
+    echo "OK"
+    return 0
+}
+
+stop() {
+    echo "Stopping $NAME..."
+    if [ -f "$PIDFILE" ]; then
+        PID=$(cat "$PIDFILE" 2>/dev/null)
+        if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+            start-stop-daemon -K -p "$PIDFILE" -s TERM 2>/dev/null || true
+            i=0
+            while [ $i -lt 16 ]; do
+                [ -d "/proc/$PID" ] || { rm -f "$PIDFILE"; echo "OK"; return 0; }
+                sleep 0.5
+                i=$((i + 1))
+            done
+            echo "$NAME failed to stop gracefully (PID $PID still alive)"
+            return 1
+        fi
+        rm -f "$PIDFILE"
+    fi
+
+    # Also handle an untracked instance (e.g. started manually before init script existed)
+    PIDS=$(pgrep -f "^$DAEMON" 2>/dev/null || true)
+    if [ -n "$PIDS" ]; then
+        for p in $PIDS; do
+            kill -TERM "$p" 2>/dev/null || true
+        done
+        i=0
+        while [ $i -lt 16 ]; do
+            STILL=""
+            for p in $PIDS; do
+                [ -d "/proc/$p" ] && STILL="$STILL $p"
+            done
+            [ -z "$STILL" ] && { echo "OK"; return 0; }
+            sleep 0.5
+            i=$((i + 1))
+        done
+        echo "$NAME failed to stop gracefully (PIDs:$STILL still alive)"
+        return 1
+    fi
+
+    echo "$NAME is not running"
+    return 0
+}
+
+restart() {
+    stop || return 1
+    sleep 2
+    start
+}
+
+status() {
+    if [ -f "$PIDFILE" ]; then
+        PID=$(cat "$PIDFILE" 2>/dev/null)
+        if [ -n "$PID" ] && [ -d "/proc/$PID" ]; then
+            echo "$NAME is running (PID: $PID)"
+            return 0
+        fi
+        rm -f "$PIDFILE"
+    fi
+    PIDS=$(pgrep -f "^$DAEMON" 2>/dev/null || true)
+    if [ -n "$PIDS" ]; then
+        echo "$NAME is running (untracked PIDs: $PIDS)"
+        return 0
+    fi
+    echo "$NAME is not running"
+    return 1
+}
+
+case "$1" in
+    start) start; exit $? ;;
+    stop) stop; exit $? ;;
+    restart) restart; exit $? ;;
+    status) status; exit $? ;;
+    *) echo "Usage: $0 {start|stop|restart|status}"; exit 1 ;;
+esac
+
+exit 0
