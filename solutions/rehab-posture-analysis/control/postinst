@@ -1,0 +1,24 @@
+#!/bin/sh
+
+# Post-installation script for rehab-posture-analysis
+
+echo "Installing Rehab Posture Analysis..."
+
+mkdir -p /userdata/local/models
+mkdir -p /userdata/local/apps
+
+chmod +x /usr/local/bin/rehab-posture-analysis
+chmod +x /etc/init.d/K92rehab-posture-analysis 2>/dev/null || true
+
+APPS_DIR=/userdata/local/apps
+SHARE_DIR=/usr/share/rehab-posture-analysis
+for f in rehab-posture-analysis.json rehab-posture-analysis.md rehab-posture-analysis.zh.md; do
+    if [ -f "$SHARE_DIR/$f" ]; then
+        cp -f "$SHARE_DIR/$f" "$APPS_DIR/$f"
+    fi
+done
+echo "App manifest installed: $APPS_DIR/rehab-posture-analysis.json"
+
+rm -f /etc/init.d/S92rehab-posture-analysis
+
+exit 0
