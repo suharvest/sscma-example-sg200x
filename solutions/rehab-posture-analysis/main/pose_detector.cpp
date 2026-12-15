@@ -1,4 +1,5 @@
 #include "pose_detector.h"
+#include "pose_math.h"
 
 #include <algorithm>
 #include <array>
@@ -14,13 +15,12 @@
 namespace rehab {
 namespace {
 
-inline float sigmoidf(float x) {
-    return 1.0f / (1.0f + std::exp(-x));
-}
-
 inline float readTensorElem(const ma_tensor_t& t, int idx) {
     if (t.type == MA_TENSOR_TYPE_F32) {
         return t.data.f32[idx];
+    }
+    if (t.type == MA_TENSOR_TYPE_BF16) {
+        return math::bf16ToFloat(t.data.u16[idx]);
     }
     if (t.type == MA_TENSOR_TYPE_S8) {
         return (static_cast<float>(t.data.s8[idx]) - static_cast<float>(t.quant_param.zero_point)) *
@@ -139,21 +139,9 @@ const std::vector<Subject>& PoseDetector::detectAll(ma_img_t* img) {
     const uint8_t* src = img->data;
 
     if (in.type == MA_TENSOR_TYPE_F32) {
-        float* dst = in.data.f32;
-        if (is_nchw_) {
-            float* r = dst;
-            float* g = dst + plane_size;
-            float* b = dst + 2 * plane_size;
-            for (int i = 0; i < plane_size; ++i) {
-                r[i] = static_cast<float>(src[3 * i + 0]);
-                g[i] = static_cast<float>(src[3 * i + 1]);
-                b[i] = static_cast<float>(src[3 * i + 2]);
-            }
-        } else {
-            for (int i = 0; i < plane_size * 3; ++i) {
-                dst[i] = static_cast<float>(src[i]);
-            }
-        }
+        math::normalizeRgbToF32(src, in.data.f32, input_width_, input_height_, is_nchw_);
+    } else if (in.type == MA_TENSOR_TYPE_BF16) {
+        math::normalizeRgbToBf16(src, in.data.u16, input_width_, input_height_, is_nchw_);
     } else if (in.type == MA_TENSOR_TYPE_U8) {
         uint8_t* dst = in.data.u8;
         if (is_nchw_) {
@@ -170,17 +158,7 @@ const std::vector<Subject>& PoseDetector::detectAll(ma_img_t* img) {
         }
     } else if (in.type == MA_TENSOR_TYPE_S8) {
         int8_t lut[256];
-        if (in.quant_param.zero_point == 0) {
-            // TPU-MLIR symmetric INT8 input without --fuse_preprocess: [0, 255] -> [0, 127]
-            for (int i = 0; i < 256; ++i) {
-                const int v = static_cast<int>(std::lround((static_cast<float>(i) / 255.0f) * 127.0f));
-                lut[i] = static_cast<int8_t>(std::clamp(v, -128, 127));
-            }
-        } else {
-            for (int i = 0; i < 256; ++i) {
-                lut[i] = static_cast<int8_t>(i - 128);
-            }
-        }
+        math::buildS8Lut(in.quant_param.zero_point, in.quant_param.scale, lut);
         int8_t* dst = in.data.s8;
         if (is_nchw_) {
             int8_t* r = dst;
@@ -335,7 +313,7 @@ bool PoseDetector::decodeRawHead9(std::vector<Subject>& out) {
 
         for (int idx = 0; idx < n; ++idx) {
             const float raw_cls = readTensorElem(sb.cls, idx);
-            const float score = (raw_cls < 0.0f || raw_cls > 1.0f) ? sigmoidf(raw_cls) : raw_cls;
+            const float score = math::decodeRawClsScore(raw_cls);
             if (score < threshold_) continue;
 
             const float gx = static_cast<float>(idx % sb.gw);
@@ -381,7 +359,7 @@ bool PoseDetector::decodeRawHead9(std::vector<Subject>& out) {
                 const float rc = readTensorElem(sb.kpt, (k * 3 + 2) * n + idx);
                 cand.kpts[k].x = (rx * 2.0f + gx) * stride;
                 cand.kpts[k].y = (ry * 2.0f + gy) * stride;
-                cand.kpts[k].conf = sigmoidf(rc);
+                cand.kpts[k].conf = math::sigmoidf(rc);
             }
             nms_boxes.emplace_front(cand.bbox);
             candidates.push_back(std::move(cand));
