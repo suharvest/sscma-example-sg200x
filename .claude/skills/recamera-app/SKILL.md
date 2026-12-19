@@ -170,31 +170,44 @@ for f in <id>.json <id>.md <id>.zh.md; do
 done
 ```
 
-### 4. control 脚本必须 +x
-`control/{preinst,postinst,prerm,postrm}` 打进 deb，在 git 里必须是 `chmod +x`，否则设备上 `opkg` 报 126。
+### 4. control 脚本与上架合规检查
+`control/{preinst,postinst,prerm,postrm}` 打进 deb，在 git 里必须是 `chmod +x`（否则设备上 `opkg` 报 126）；`rootfs/etc/init.d/K92<id>` 也必须 `+x`。
+提交前统一跑自动化门禁（由 `.github/workflows/ci.yml` 强制执行）：
+```bash
+bash scripts/check-manifest-versions.sh
+python3 scripts/check-solution-conformance.py
+```
 
 ---
 
 ## 四、真机驱动避坑军规
 
-1. **绝对禁止 `kill -9`**：
-   强杀持有 `/dev/cvi-vpss` 的进程会导致内核驱动的 Group 硬件句柄处于占用状态未释放，后续任何应用启动均会报 `CVI_VPSS_CreateGrp failed with -1073315836`。必须通过 `kill -15`（SIGTERM）或执行 `/etc/init.d/K92xxx stop` 优雅停止。
+1. **进程停止：SIGTERM 优先，严禁跳过优雅退出直接 `kill -9`**：
+   - 直接强杀持有 `/dev/cvi-vpss`（VI/VPSS/VENC）的进程会导致内核驱动 Group 句柄未释放，后续应用启动报 `CVI_VPSS_CreateGrp failed with -1073315836`，严重时需重启恢复。
+   - 标准做法：通过 `/etc/init.d/K92<id> stop` 先发 `SIGTERM`（`kill -15` / `start-stop-daemon -K -s TERM`），并轮询 `/proc/$PID` 等待进程真正退出（通常 `16 × 0.5s = 8s`），退出前不得删 pidfile 或返回 `0`。
+   - 超时边界：
+     - **新应用（推荐，见 `K92fall-detection`、`K92rehab-posture-analysis`）**：优雅等待超时后不升级 `SIGKILL`，保留 pidfile 并返回 `1`，由调用方上报切换失败，彻底避免 VPSS 句柄残留。
+     - **存量脚本兜底（如 `K92yolo-detector` 等既有 `K92*` 与 `region-motion` / `trigger-inspection-demo` 的 `prerm`）**：仅在 `SIGTERM` 等待 5–8s 超时后兜底发送 `SIGKILL`，且发送后仍须确认 `/proc/$PID` 退出（未退出仍返回 `1`）；存在 VPSS 句柄泄漏风险，新应用不再沿用。
+     - **非 VPSS 进程豁免**：`supervisor` 管理的非相机服务（如 `hostapd`、Node-RED、升级子进程）不受 `/dev/cvi-vpss` 约束。
 2. **互斥停止机制**：
-   在任何应用的 `init.d` 启动脚本中，启动前必须执行 `stop` 逻辑检查并停止可能互斥占有相机的服务（`yolo-detector`, `microduck-pose-qa`, `trigger-inspection-demo`, `face-analysis` 等）。
-3. **流式应用绝对严禁 `physical = true`**：
-   在 `af::CameraOptions` 中默认保持 `physical = false`。SG2002 单核 1GHz 推理耗时（100~300ms）远大于相机帧间隔（33~100ms）。由于 Sophgo VPSS 驱动缺少带引用计数的持久锁帧接口，开启物理地址直传会导致硬件 DMA 覆写同一块 VB 环形池，产生严重的**图像撕裂与置信度跳变**。框架层的快速局部内存拷贝耗时仅 1~2ms，是保证生命周期安全的底线。
+   在任何应用的 `init.d` 启动脚本中，启动前必须执行 `stop` 逻辑检查并停止可能互斥占有相机的服务（`yolo-detector`, `fall-detection`, `rehab-posture-analysis`, `face-analysis` 等）。
+3. **流式应用严禁 `physical = true`**：
+   `af::CameraOptions` 已默认 `physical = false`（见 `components/app_framework/include/af/app.h`），禁止显式改为 `true`。SG2002 单核 1GHz 推理耗时（100~300ms）远大于相机帧间隔（33~100ms），Sophgo VPSS 驱动缺少带引用计数的持久锁帧接口，开启物理地址直传会导致硬件 DMA 覆写 VB 环形池，引发**图像撕裂与置信度跳变**。
 4. **ION Carveout 内存池超限防护**：
-   ReCamera 仅有 256MB 物理 RAM，NPU 专用的 ION carveout 上限约为 40MB。多模型应用（如 SCRFD + ArcFace + 活体 + FaceMesh）必须设计分级加载与优雅降级机制（Optional init），并在关键阶段读取 `/proc/cvitek/ion` 监控内存水位。
-5. **USB 虚拟网卡连接**：
-   主机直连 USB-RNDIS 网卡（IP `192.168.42.1`）时，SSH 必须直连（配置 `ProxyCommand=none`），设备默认账户 `recamera`，密码 `recamera.1`。
+   标准版 reCamera 物理 RAM 为 256MB（高配版 512MB），NPU 专用的 ION carveout 上限约为 40MB。多模型应用（如 SCRFD + ArcFace + 活体 + FaceMesh）必须设计分级加载与优雅降级机制（Optional init），并在关键阶段读取 `/proc/cvitek/ion` 监控内存水位。
+5. **USB 虚拟网卡连接与默认密码**：
+   主机直连 USB-RNDIS 网卡（IP `192.168.42.1`）时，SSH 必须直连（配置 `ProxyCommand=none`），设备默认账户 `recamera`。
+   - **出厂 / 首次登录密码**：`recamera`（Web UI、SSH、`sudo` 共用，见 `solutions/supervisor/www/src/views/login/index.tsx` 与 `README.md`）。
+   - **首次登录改密后**：首次打开 Web UI（存在 `/etc/.first_login`）会强制修改密码（8–32 位，须含字母、数字与符号）；实验室测试机常见改密值为 `recamera.1`（部分开发示例沿用此值，并非出厂默认）。
 
 ---
 
 ## 五、Docker 交叉编译命令速查
 
 ```bash
+export RECAMERA_ROOT=/path/to/recamera   # 包含 host-tools/、sg2002_recamera_emmc/、sscma-example-sg200x/
 docker run --rm \
-  -v /home/harvest/project/recamera:/recamera \
+  -v "${RECAMERA_ROOT}:/recamera" \
   sophgo/tpuc_dev:v3.1 \
   bash -c "
     export PATH=/recamera/host-tools/gcc/riscv64-linux-musl-x86_64/bin:\$PATH

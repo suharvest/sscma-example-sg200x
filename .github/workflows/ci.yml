@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check manifest versions
+        run: bash scripts/check-manifest-versions.sh
+
+      - name: Check solution conformance
+        run: python3 scripts/check-solution-conformance.py
+
+      - name: Run conformance self-tests
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+  app-framework-host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build and run app_framework host unit tests
+        run: |
+          cmake -S components/app_framework/tests -B build-af-tests
+          cmake --build build-af-tests -j
+          ctest --test-dir build-af-tests --output-on-failure

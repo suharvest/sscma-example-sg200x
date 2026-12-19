@@ -6,7 +6,6 @@ install/
 .DS_Store
 *.onnx
 *.deb
-CLAUDE.md
 tools/face-analysis-debugger/
 
 # Python bytecode from tools/
