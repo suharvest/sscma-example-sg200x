@@ -11,7 +11,7 @@
 namespace ppocr {
 
 OcrPipeline::OcrPipeline()
-    : max_boxes_(5), enhance_mode_(EnhanceMode::kNone), initialized_(false), rec_available_(false), prev_match_count_(0) {}
+    : max_boxes_(5), enhance_mode_(EnhanceMode::kNone), initialized_(false), rec_available_(false) {}
 
 OcrPipeline::~OcrPipeline() {}
 
@@ -257,6 +257,7 @@ std::vector<OcrResult> OcrPipeline::process(ma_img_t* img, OcrTimings& timings) 
     if (boxes.empty()) {
         timings.recognition_ms = 0;
         timings.total_ms = timings.detection_ms;
+        smoothText(results);
         return results;
     }
 
@@ -310,34 +311,27 @@ std::vector<OcrResult> OcrPipeline::process(ma_img_t* img, OcrTimings& timings) 
         results.push_back(std::move(ocr));
     }
 
-    // Text hysteresis: keep previous text unless new result wins for 2 consecutive frames
-    // or has significantly higher confidence. This stabilizes flickering output.
-    if (!prev_results_.empty() && results.size() == prev_results_.size()) {
-        for (size_t i = 0; i < results.size(); ++i) {
-            auto& cur = results[i];
-            const auto& prev = prev_results_[i];
-            if (!prev.text.empty() && !cur.text.empty() && cur.text != prev.text) {
-                // New text differs from previous — only accept if significantly better
-                if (cur.rec_confidence < prev.rec_confidence + 0.1f) {
-                    cur.text = prev.text;
-                    cur.rec_confidence = prev.rec_confidence;
-                }
-            } else if (!prev.text.empty() && cur.text.empty()) {
-                // Previous had text, current doesn't — keep previous if it was decent
-                if (prev.rec_confidence >= 0.3f) {
-                    cur.text = prev.text;
-                    cur.rec_confidence = prev.rec_confidence * 0.95f;  // slight decay
-                }
-            }
-        }
-    }
-    prev_results_ = results;
+    smoothText(results);
 
     auto t3 = std::chrono::high_resolution_clock::now();
     timings.recognition_ms = std::chrono::duration<float, std::milli>(t3 - t2).count();
     timings.total_ms = std::chrono::duration<float, std::milli>(t3 - t0).count();
 
     return results;
+}
+
+void OcrPipeline::smoothText(std::vector<OcrResult>& results) {
+    std::vector<SmootherLine> lines(results.size());
+    for (size_t i = 0; i < results.size(); ++i) {
+        std::memcpy(lines[i].points, results[i].box.points, sizeof(lines[i].points));
+        lines[i].text       = results[i].text;
+        lines[i].confidence = results[i].rec_confidence;
+    }
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
+    smoother_.apply(lines, std::chrono::duration_cast<std::chrono::milliseconds>(now).count());
+    for (size_t i = 0; i < results.size(); ++i) {
+        results[i].text = lines[i].text;
+    }
 }
 
 }  // namespace ppocr
