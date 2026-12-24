@@ -20,12 +20,18 @@
 //   motion   residual of the five detector keypoints AFTER a least-squares
 //            similarity (scale + rotation + translation) has been removed, so
 //            a face that merely approaches the camera contributes nothing.
-//   blink    EAR dips from sampled FaceMesh inferences.
+//   blink    EAR dips from sampled FaceMesh inferences, measured against how
+//            far this person's eyes are normally open. A fixed threshold sits
+//            inside the jitter of some people's open eyes, and a photo of them
+//            then "blinks".
 //
-// Two asymmetries are intentional and load-bearing:
-//   * A blink proves liveness immediately.
-//   * The ABSENCE of a blink never proves a spoof. A still, unblinking subject
-//     must fall back to texture, not be rejected.
+// No single signal is enough for `live`:
+//   * Texture below texture_spoof_max is a spoof. Nothing overturns it.
+//   * `live` also needs recent activity: residual above the noise floor on
+//     activity_frames consecutive frames, or a blink. Activity older than
+//     activity_ttl_sec no longer counts and has to be shown again.
+//   * Without activity the verdict is `pending` (reason no_motion), not
+//     `spoof`: somebody standing still passes as soon as they move or blink.
 
 namespace face_recognition {
 
@@ -43,14 +49,18 @@ struct LivenessConfig {
     float correlation_high = 0.65f;
 
     int facemesh_interval = 3;   // 0 disables FaceMesh sampling
-    float ear_threshold = 0.21f;
+    float ear_closed_ratio = 0.75f;  // closed: below this share of the usual EAR
+    float ear_open_ratio = 0.90f;    // open again: at or above this share
     int blink_min_samples = 1;
     int blink_max_samples = 3;
 
     float w_texture = 0.70f;
     float w_motion = 0.30f;
     float w_depth = 0.20f;
-    float blink_bonus = 1.0f;
+    float blink_bonus = 0.10f;
+    float texture_spoof_max = 0.35f;
+    int activity_frames = 3;
+    float activity_ttl_sec = 5.0f;
     float t_live = 0.55f;
     float t_spoof = 0.35f;
 
@@ -92,10 +102,17 @@ struct LivenessState {
     // blink
     bool has_ear = false;
     float ear = 0.f;
+    std::deque<float> ears;      // recent samples; their median is the usual EAR
     int closed_samples = 0;
-    bool closure_overlong = false;
+    bool eyes_were_open = false;
     bool blink_seen = false;
     bool blink_this_frame = false;
+
+    // activity
+    int moving_frames = 0;
+    bool blink_counted = false;
+    bool has_activity = false;
+    uint64_t activity_ms = 0;
 
     // depth (Pro-only extension point; always absent on SG2002 today)
     bool has_depth = false;
@@ -115,6 +132,10 @@ struct LivenessState {
 // between two points that is not trivially +/-1.
 constexpr int kMinMotionSamples = 4;
 
+// EAR samples needed before a dip can be judged, and how many are kept.
+constexpr size_t kMinEarSamples = 3;
+constexpr size_t kMaxEarSamples = 15;
+
 // Folds one MiniFAS ensemble sample into the EMA and bumps texture_samples.
 void updateTexture(LivenessState& state, float ensemble_mean, const LivenessConfig& cfg);
 
@@ -130,9 +151,9 @@ MotionFeatures updateMotion(LivenessState& state, uint64_t ts_ms, const Landmark
 // Returns true when this call completed a blink.
 bool updateBlink(LivenessState& state, bool have_ear, float ear, const LivenessConfig& cfg);
 
-// Combines the available evidence into a verdict, applying the three-sample
-// gate, the blink override, the timeout texture-only path and T_live/T_spoof
-// hysteresis. Updates `state.decision/score/reason` and returns them.
+// Combines the available evidence into a verdict: the three-sample gate, the
+// texture veto, T_live/T_spoof hysteresis, then the activity requirement. Call
+// it once per frame; consecutive moving frames are counted here. Updates `state.decision/score/reason` and returns them.
 LivenessResult fuseLiveness(LivenessState& state, uint64_t now_ms, const LivenessConfig& cfg);
 
 // Exposed for the offline calibration tooling and the tests: the piecewise

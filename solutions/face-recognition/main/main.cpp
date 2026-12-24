@@ -196,7 +196,7 @@ static void print_usage(const char* prog) {
     printf("      --liveness-correlation-low F    (default: %.2f)\n", g_lcfg.correlation_low);
     printf("      --liveness-correlation-high F   (default: %.2f)\n", g_lcfg.correlation_high);
     printf("      --liveness-facemesh-interval N  0 disables blink (default: %d)\n", g_lcfg.facemesh_interval);
-    printf("      --liveness-ear-threshold F      (default: %.2f)\n", g_lcfg.ear_threshold);
+    printf("      --liveness-ear-closed-ratio F   (default: %.2f)\n", g_lcfg.ear_closed_ratio);
     printf("      --liveness-blink-min-samples N  (default: %d)\n", g_lcfg.blink_min_samples);
     printf("      --liveness-blink-max-samples N  (default: %d)\n", g_lcfg.blink_max_samples);
     printf("      --liveness-w-texture F          (default: %.2f)\n", g_lcfg.w_texture);
@@ -254,7 +254,7 @@ static bool parse_args(int argc, char** argv) {
         {"liveness-correlation-low", required_argument, 0, 28},
         {"liveness-correlation-high", required_argument, 0, 29},
         {"liveness-facemesh-interval", required_argument, 0, 30},
-        {"liveness-ear-threshold", required_argument, 0, 31},
+        {"liveness-ear-closed-ratio", required_argument, 0, 31},
         {"liveness-blink-min-samples", required_argument, 0, 32},
         {"liveness-blink-max-samples", required_argument, 0, 33},
         {"liveness-w-texture", required_argument, 0, 34},
@@ -304,7 +304,7 @@ static bool parse_args(int argc, char** argv) {
             case 28: g_lcfg.correlation_low = std::stof(optarg); break;
             case 29: g_lcfg.correlation_high = std::stof(optarg); break;
             case 30: g_lcfg.facemesh_interval = std::max(0, std::stoi(optarg)); break;
-            case 31: g_lcfg.ear_threshold = std::stof(optarg); break;
+            case 31: g_lcfg.ear_closed_ratio = std::stof(optarg); break;
             case 32: g_lcfg.blink_min_samples = std::max(1, std::stoi(optarg)); break;
             case 33: g_lcfg.blink_max_samples = std::max(1, std::stoi(optarg)); break;
             case 34: g_lcfg.w_texture = std::stof(optarg); break;
@@ -436,7 +436,7 @@ static bool init_models() {
                 "w=[t %.2f m %.2f d %.2f] bonus=%.2f T=[live %.2f spoof %.2f]",
                 g_lcfg.min_samples, g_lcfg.texture_ema_alpha, g_lcfg.motion_window_sec,
                 g_lcfg.timeout_sec, g_lcfg.motion_noise_floor, g_lcfg.motion_high,
-                g_lcfg.correlation_low, g_lcfg.correlation_high, g_lcfg.ear_threshold,
+                g_lcfg.correlation_low, g_lcfg.correlation_high, g_lcfg.ear_closed_ratio,
                 g_lcfg.blink_min_samples, g_lcfg.blink_max_samples, g_lcfg.w_texture,
                 g_lcfg.w_motion, g_lcfg.w_depth, g_lcfg.blink_bonus, g_lcfg.t_live,
                 g_lcfg.t_spoof);
