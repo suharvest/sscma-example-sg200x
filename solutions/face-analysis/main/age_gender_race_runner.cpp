@@ -138,8 +138,9 @@ AgeGenderRaceRunner::ModelFormat AgeGenderRaceRunner::detectModelFormat() const 
     if (total == 18) return ModelFormat::FairFace;
     // InsightFace: 3 elements (2 gender logits + 1 age)
     if (total == 3) return ModelFormat::InsightFace;
-    // DexAttribute: 103 elements (2 gender logits + 101 DEX age)
-    if (total == 103) return ModelFormat::DexAttribute;
+    // DexAttribute: 103 elements (2 gender logits + 101 DEX age), or 110 with
+    // the optional 7-class race head that parseOutputsDex() reads.
+    if (total == 103 || total == 110) return ModelFormat::DexAttribute;
 
     return ModelFormat::Unknown;
 }
