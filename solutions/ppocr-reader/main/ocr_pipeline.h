@@ -8,6 +8,7 @@
 
 #include "text_detector.h"
 #include "text_recognizer.h"
+#include "text_smoother.h"
 
 namespace ppocr {
 
@@ -53,6 +54,8 @@ private:
     // Sort boxes top-to-bottom, left-to-right
     void sortBoxes(std::vector<TextBox>& boxes);
 
+    void smoothText(std::vector<OcrResult>& results);
+
     TextDetector detector_;
     TextRecognizer recognizer_;
     std::vector<uint8_t> crop_buffer_;
@@ -62,9 +65,7 @@ private:
     bool initialized_;
     bool rec_available_;
 
-    // Temporal smoothing: keep previous results for hysteresis
-    std::vector<OcrResult> prev_results_;
-    int prev_match_count_;  // how many consecutive frames the current text held
+    TextSmoother smoother_;
 };
 
 }  // namespace ppocr
