@@ -1,0 +1,3 @@
+#!/bin/sh
+rm -f /userdata/local/apps/vision-edge.json /userdata/local/apps/vision-edge.md /userdata/local/apps/vision-edge.zh.md
+exit 0

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+for script in /etc/init.d/[SK]92vision-edge; do
+    if [ -x "$script" ]; then
+        "$script" stop
+    fi
+done
+exit 0

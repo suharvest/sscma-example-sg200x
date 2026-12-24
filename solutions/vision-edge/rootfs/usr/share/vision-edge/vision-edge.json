@@ -1,0 +1,22 @@
+{
+  "id": "vision-edge",
+  "name": "Generic Vision Edge",
+  "name_zh": "通用视觉边缘运行时",
+  "scene": "Security & Safety",
+  "scene_zh": "安防与安全",
+  "description": "Config-driven SG2002 vision runtime powered by vb.config/1 and shared libvb_algo analytics (fire_smoke_v1, esk_hub_v1, esk_device_v1, parking_counting_v1, parking_slots_v1, vb_default). Models and SHA-256 digests are pinned in /userdata/local/apps/vision-edge.config.json.",
+  "description_zh": "基于 vb.config/1 与共享 libvb_algo 内核的配置驱动 SG2002 通用视觉运行时（支持 fire_smoke_v1、esk_hub_v1、esk_device_v1、parking_counting_v1、parking_slots_v1、vb_default）。模型路径与 SHA-256 在 /userdata/local/apps/vision-edge.config.json 中固定。",
+  "type": "native",
+  "init_script": "/etc/init.d/K92vision-edge",
+  "rtsp_url": "rtsp://{host}:8554/live0",
+  "stream_mode": "both",
+  "privacy_blur": false,
+  "mqtt_topic": "sensecraft/security/{device_id}/detections/cam-01",
+  "debug_ws": {
+    "port": 8001,
+    "video_path": "/",
+    "results_path": "/results"
+  },
+  "version": "0.2.0",
+  "author": "Seeed Studio"
+}
