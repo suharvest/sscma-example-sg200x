@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "liveness_capture_writer.h"
+#include "json.hpp"
 #include "liveness_temporal.h"
 
 using namespace face_recognition;
@@ -191,19 +192,42 @@ static void feedEar(LivenessState& st, const LivenessConfig& cfg, const std::vec
     }
 }
 
+static const std::vector<float> kOpen{0.30f, 0.30f, 0.30f, 0.30f};
+
 // open -> 1..3 closed -> open is a blink; the latch survives.
 static void test_blink_short_closures() {
     LivenessConfig cfg;
     for (int n = 1; n <= 3; ++n) {
         LivenessState st;
-        std::vector<float> ears{0.30f};
-        for (int i = 0; i < n; ++i) ears.push_back(0.10f);
-        ears.push_back(0.30f);
+        feedEar(st, cfg, kOpen);
+        feedEar(st, cfg, std::vector<float>(n, 0.10f));
+        CHECK(!st.blink_seen);
         std::vector<bool> blinks;
-        feedEar(st, cfg, ears, &blinks);
+        feedEar(st, cfg, {0.30f}, &blinks);
         CHECK(st.blink_seen);
         CHECK(blinks.back());
     }
+}
+
+// Eyes that are narrow all the time still blink, and their jitter does not.
+static void test_blink_is_relative_to_the_person() {
+    LivenessConfig cfg;
+    LivenessState st;
+    feedEar(st, cfg, {0.22f, 0.21f, 0.22f, 0.20f, 0.22f, 0.21f, 0.23f, 0.20f, 0.22f});
+    CHECK(!st.blink_seen);
+    feedEar(st, cfg, {0.13f, 0.22f});
+    CHECK(st.blink_seen);
+}
+
+// Eyes first seen closed, or only half open afterwards, have not blinked.
+static void test_blink_needs_open_eyes_on_both_sides() {
+    LivenessConfig cfg;
+    LivenessState st;
+    feedEar(st, cfg, kOpen);
+    feedEar(st, cfg, {0.10f, 0.25f});
+    CHECK(!st.blink_seen);
+    feedEar(st, cfg, {0.30f});
+    CHECK(st.blink_seen);
 }
 
 // A closure longer than blink_max_samples is not a blink, and reopening must
@@ -211,11 +235,12 @@ static void test_blink_short_closures() {
 static void test_blink_overlong_closure_is_not_a_blink() {
     LivenessConfig cfg;
     LivenessState st;
-    feedEar(st, cfg, {0.30f, 0.10f, 0.10f, 0.10f, 0.10f, 0.10f, 0.30f});
+    feedEar(st, cfg, kOpen);
+    feedEar(st, cfg, {0.10f, 0.10f, 0.10f, 0.10f, 0.30f});
     CHECK(!st.blink_seen);
     CHECK(st.closed_samples == 0);
     // A proper blink afterwards still registers.
-    feedEar(st, cfg, {0.10f, 0.30f});
+    feedEar(st, cfg, {0.30f, 0.30f, 0.10f, 0.30f});
     CHECK(st.blink_seen);
 }
 
@@ -223,6 +248,7 @@ static void test_blink_overlong_closure_is_not_a_blink() {
 static void test_blink_missing_samples_do_not_advance() {
     LivenessConfig cfg;
     LivenessState st;
+    feedEar(st, cfg, kOpen);
     CHECK(!updateBlink(st, true, 0.10f, cfg));
     CHECK(st.closed_samples == 1);
     CHECK(!updateBlink(st, false, 0.f, cfg));   // FaceMesh skipped this frame
@@ -243,6 +269,12 @@ static void arm(LivenessState& st) {
     st.first_seen_ms = 0;
 }
 
+static void moveFace(LivenessState& st, const LivenessConfig& cfg, bool moving = true) {
+    st.motion.valid = true;
+    st.motion.residual = moving ? cfg.motion_high : cfg.motion_noise_floor;
+    st.motion.score = moving ? 1.f : 0.f;
+}
+
 static void test_fuse_pending_until_three_samples() {
     LivenessConfig cfg;
     LivenessState st;
@@ -256,7 +288,7 @@ static void test_fuse_pending_until_three_samples() {
     }
     updateTexture(st, 0.95f, cfg);
     const LivenessResult r = fuseLiveness(st, 5000ull, cfg);
-    CHECK(r.decision != "pending");
+    CHECK(r.reason != "insufficient_samples");
     CHECK(r.has_score);
 }
 
@@ -273,46 +305,52 @@ static void test_fuse_ema() {
     CHECK(st.texture_samples == 3);
 }
 
-// A blink is decisive even when texture is poor.
-static void test_fuse_blink_overrides_weak_texture() {
+// Texture the head rejects stays rejected, whatever the face does.
+static void test_fuse_texture_veto_beats_blink_and_motion() {
     LivenessConfig cfg;
     LivenessState st;
     for (int i = 0; i < 3; ++i) updateTexture(st, 0.20f, cfg);
     st.blink_seen = true;
-    const LivenessResult r = fuseLiveness(st, 1000ull, cfg);
-    CHECK_EQ_STR(r.decision, "live");
-    CHECK_EQ_STR(r.reason, "blink");
-    CHECK(r.blink);
-    CHECK_NEAR(r.score, 1.0, 1e-6);
+    moveFace(st, cfg);
+    for (int i = 0; i < 10; ++i) {
+        const LivenessResult r = fuseLiveness(st, 1000ull + 100ull * i, cfg);
+        CHECK_EQ_STR(r.decision, "spoof");
+        CHECK_EQ_STR(r.reason, "texture_spoof");
+    }
 }
 
-// The absence of a blink NEVER produces a spoof on its own: good texture with no
-// blink and no motion resolves live at the timeout.
-static void test_fuse_no_blink_is_not_a_spoof() {
+// Good texture alone is never live, not even after the timeout, and it is not
+// a spoof either: the verdict waits for movement or a blink.
+static void test_fuse_texture_alone_is_never_live() {
     LivenessConfig cfg;
     LivenessState st;
     arm(st);
-    for (int i = 0; i < 3; ++i) updateTexture(st, 0.90f, cfg);
-    // Before the timeout, with no usable motion, the verdict is withheld.
+    for (int i = 0; i < 3; ++i) updateTexture(st, 0.99f, cfg);
     LivenessResult r = fuseLiveness(st, 500ull, cfg);
     CHECK_EQ_STR(r.decision, "pending");
     CHECK_EQ_STR(r.reason, "awaiting_motion");
-    // At the timeout it is judged on texture alone, with no motion penalty.
-    r = fuseLiveness(st, 2500ull, cfg);
+    for (uint64_t t = 2500; t < 60000; t += 100) {
+        r = fuseLiveness(st, t, cfg);
+        CHECK_EQ_STR(r.decision, "pending");
+        CHECK_EQ_STR(r.reason, "no_motion");
+    }
+    st.blink_seen = true;
+    r = fuseLiveness(st, 60000ull, cfg);
     CHECK_EQ_STR(r.decision, "live");
-    CHECK_EQ_STR(r.reason, "texture_timeout");
-    CHECK_NEAR(r.score, 0.90, 1e-5);   // renormalized over texture only
 }
 
-// Bad texture at the timeout does reach spoof.
-static void test_fuse_texture_timeout_spoof() {
+// Two moving frames, a still one, two more: not consecutive, so no activity.
+static void test_fuse_activity_needs_consecutive_frames() {
     LivenessConfig cfg;
     LivenessState st;
     arm(st);
-    for (int i = 0; i < 3; ++i) updateTexture(st, 0.10f, cfg);
-    const LivenessResult r = fuseLiveness(st, 3000ull, cfg);
-    CHECK_EQ_STR(r.decision, "spoof");
-    CHECK_EQ_STR(r.reason, "texture_timeout");
+    for (int i = 0; i < 3; ++i) updateTexture(st, 0.99f, cfg);
+    uint64_t t = 3000;
+    for (bool moving : {true, true, false, true, true}) {
+        moveFace(st, cfg, moving);
+        CHECK_EQ_STR(fuseLiveness(st, t += 100, cfg).decision, "pending");
+    }
+    CHECK_EQ_STR(fuseLiveness(st, t + 100, cfg).decision, "live");
 }
 
 // T_live / T_spoof hysteresis: once live, a score in the band stays live; only a
@@ -322,6 +360,8 @@ static void test_fuse_hysteresis() {
     LivenessState st;
     arm(st);
     for (int i = 0; i < 3; ++i) updateTexture(st, 0.90f, cfg);
+    st.has_activity = true;
+    st.activity_ms = 3000;
     LivenessResult r = fuseLiveness(st, 3000ull, cfg);
     CHECK_EQ_STR(r.decision, "live");
 
@@ -336,7 +376,7 @@ static void test_fuse_hysteresis() {
     CHECK_EQ_STR(r.decision, "spoof");
 
     // Back into the band: stays spoof.
-    st.texture_ema = 0.55f;
+    st.texture_ema = 0.50f;
     r = fuseLiveness(st, 3300ull, cfg);
     CHECK_EQ_STR(r.decision, "spoof");
 
@@ -356,7 +396,7 @@ static void test_fuse_motion_below_floor_is_ignored() {
     st.motion.residual = cfg.motion_noise_floor * 0.5f;
     st.motion.score = 0.f;
     const LivenessResult r = fuseLiveness(st, 3000ull, cfg);
-    CHECK_EQ_STR(r.decision, "live");
+    CHECK_EQ_STR(r.decision, "pending");
     CHECK_NEAR(r.score, 0.90, 1e-5);   // motion contributed no weight at all
 }
 
@@ -368,6 +408,8 @@ static void test_fuse_motion_weighted() {
     st.motion.valid = true;
     st.motion.residual = cfg.motion_high;
     st.motion.score = 1.0f;
+    fuseLiveness(st, 300ull, cfg);
+    fuseLiveness(st, 400ull, cfg);
     const LivenessResult r = fuseLiveness(st, 500ull, cfg);
     CHECK_EQ_STR(r.decision, "live");
     CHECK_EQ_STR(r.reason, "fused");
@@ -381,14 +423,43 @@ static void test_track_retirement_is_a_fresh_state() {
     LivenessState st;
     for (int i = 0; i < 3; ++i) updateTexture(st, 0.95f, cfg);
     st.blink_seen = true;
-    (void)fuseLiveness(st, 3000ull, cfg);
-    CHECK_EQ_STR(st.decision, "live");
+    CHECK_EQ_STR(fuseLiveness(st, 3000ull, cfg).decision, "live");
 
     st = LivenessState{};   // what erasing the map entry does
     const LivenessResult r = fuseLiveness(st, 4000ull, cfg);
     CHECK_EQ_STR(r.decision, "pending");
     CHECK(!r.blink);
     CHECK(!r.has_texture);
+}
+
+// The same sequences run against the Python implementation of this rule; both
+// must give the listed verdict on every frame.
+static void test_shared_door_samples() {
+    std::ifstream f(DOOR_SAMPLES);
+    const nlohmann::json doc = nlohmann::json::parse(f);
+    const LivenessConfig cfg;
+    for (const auto& c : doc["cases"]) {
+        std::vector<std::string> want;
+        for (const auto& run : c["expect"]) want.insert(want.end(), run[1].get<int>(), run[0]);
+        CHECK(want.size() == c["frames"].size());
+        LivenessState st;
+        arm(st);
+        for (size_t i = 0; i < want.size(); ++i) {
+            const auto& fr = c["frames"][i];
+            const uint64_t now = fr[0];
+            Landmarks5 k;
+            for (int p = 0; p < 5; ++p) k[p] = {fr[1][2 * p], fr[1][2 * p + 1]};
+            updateMotion(st, now, k, doc["face_px"], cfg);
+            updateBlink(st, !fr[3].is_null(), fr[3].is_null() ? 0.f : fr[3].get<float>(), cfg);
+            updateTexture(st, fr[2], cfg);
+            const std::string got = fuseLiveness(st, now, cfg).decision;
+            CHECK_EQ_STR(got, want[i]);
+            if (got != want[i]) {
+                std::cerr << "  in: " << c["name"] << " frame " << i << std::endl;
+                break;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -480,13 +551,16 @@ int main() {
         test_motion_structured_deformation_scores_high);
     run("motion_window_eviction_and_time_gap", test_motion_window_eviction_and_time_gap);
     run("blink_short_closures", test_blink_short_closures);
+    run("blink_is_relative_to_the_person", test_blink_is_relative_to_the_person);
+    run("blink_needs_open_eyes_on_both_sides", test_blink_needs_open_eyes_on_both_sides);
     run("blink_overlong_closure_is_not_a_blink", test_blink_overlong_closure_is_not_a_blink);
     run("blink_missing_samples_do_not_advance", test_blink_missing_samples_do_not_advance);
     run("fuse_pending_until_three_samples", test_fuse_pending_until_three_samples);
     run("fuse_ema", test_fuse_ema);
-    run("fuse_blink_overrides_weak_texture", test_fuse_blink_overrides_weak_texture);
-    run("fuse_no_blink_is_not_a_spoof", test_fuse_no_blink_is_not_a_spoof);
-    run("fuse_texture_timeout_spoof", test_fuse_texture_timeout_spoof);
+    run("fuse_texture_veto_beats_blink_and_motion", test_fuse_texture_veto_beats_blink_and_motion);
+    run("fuse_texture_alone_is_never_live", test_fuse_texture_alone_is_never_live);
+    run("fuse_activity_needs_consecutive_frames", test_fuse_activity_needs_consecutive_frames);
+    run("shared_door_samples", test_shared_door_samples);
     run("fuse_hysteresis", test_fuse_hysteresis);
     run("fuse_motion_below_floor_is_ignored", test_fuse_motion_below_floor_is_ignored);
     run("fuse_motion_weighted", test_fuse_motion_weighted);

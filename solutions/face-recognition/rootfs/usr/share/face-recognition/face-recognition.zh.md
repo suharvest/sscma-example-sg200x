@@ -30,6 +30,10 @@ reCamera（SG2002 / CV181x）端侧人脸识别。
 `bbox` 是相对推理帧归一化的 `[x1, y1, x2, y2]`。活体阶段未运行时
 `live` / `liveness_score` 为 `null`，以便消费方区分"未检测"与"检测未通过"。
 
+开启活体后，人脸动过或眨过眼之前 `live` 一直是 `null`，完全不动的人要动一下才有结论。
+活体能降低照片和屏幕被当成真人的风险，但不能消除。要求高的场合请再加一种验证，例如
+密码或刷卡。
+
 ## 命令
 
 发布到 `recamera/face-recognition/cmd`，在 `recamera/face-recognition/cmd/ack`
