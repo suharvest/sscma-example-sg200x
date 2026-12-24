@@ -450,6 +450,7 @@ static void on_frame(af::App& app, const af::VideoFrame& frame, af::Result& r) {
         std::vector<geometry::InferBox> boxes;
         boxes.reserve(detections.size());
         for (const auto& d : detections) {
+            if (d.target != 0) continue;  // people only (COCO 0), as the tracker does
             boxes.push_back(geometry::InferBox::fromCenter(d.x, d.y, d.w, d.h, d.score));
         }
         g_privacy_blur->onDetection(
@@ -611,6 +612,7 @@ static void mask_snapshot(const af::VideoFrame& frame) {
     std::vector<geometry::InferBox> snap_boxes;
     snap_boxes.reserve(g_out.detections.size());
     for (const auto& d : g_out.detections) {
+        if (d.target != 0) continue;  // people only (COCO 0), as the tracker does
         snap_boxes.push_back(geometry::InferBox::fromCenter(d.x, d.y, d.w, d.h, d.score));
     }
     privacy_blur::pixelateRgb888(frame.planes[0].vir, frame.width, frame.height, snap_boxes,
