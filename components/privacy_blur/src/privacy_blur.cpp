@@ -853,7 +853,6 @@ bool PrivacyBlur::renderPixelated(const std::vector<BlurBox>& boxes,
 
     for (int k = 0; k < active_count && k < (int)boxes.size(); k++) {
         const auto& box = boxes[k];
-        if (box.w > 0.7f && box.h > 0.7f) continue;  // ISP noise frame guard
 
         /* Source rect, in the inference frame the averages come from. */
         int sx = (int)((box.x - box.w / 2.0f) * fw);
@@ -877,8 +876,15 @@ bool PrivacyBlur::renderPixelated(const std::vector<BlurBox>& boxes,
         if (dy + dh > stream_height_) dh = stream_height_ - dy;
         if (dw <= 0 || dh <= 0) continue;
 
-        const int bx_n = std::max(1, dw / block_px_);
-        const int by_n = std::max(1, dh / block_px_);
+        /* Same cap as the hardware mask: blocks grow with the subject, so a
+         * face is no easier to recognise close up. */
+        int block = block_px_;
+        if (cfg_.blocks_per_target > 0) {
+            block = std::max(block, (std::max(dw, dh) + cfg_.blocks_per_target - 1) /
+                                        cfg_.blocks_per_target);
+        }
+        const int bx_n = std::max(1, dw / block);
+        const int by_n = std::max(1, dh / block);
 
         for (int by = 0; by < by_n; by++) {
             for (int bx = 0; bx < bx_n; bx++) {
