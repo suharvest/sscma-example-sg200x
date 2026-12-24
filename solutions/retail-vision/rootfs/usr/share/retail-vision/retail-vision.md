@@ -65,7 +65,7 @@ Top-level fields:
 | `avg_dwell_time` | number (s) | Average total stationary time of tracks that ended within the window |
 | `avg_engagement_time` | number (s) | Average time in `engaged`+ state of ended tracks |
 | `avg_velocity` | number (m/s) | Average movement speed of ended tracks |
-| `entry_count` / `exit_count` | integer | Cumulative entries/exits since app start (reset on restart) |
+| `entry_count` / `exit_count` | integer | Cumulative entries/exits since app start (reset on restart). Without an entry line, people who hide each other can be counted more than once; draw a line for an accurate count |
 
 Each element of `persons[]`:
 
@@ -76,7 +76,7 @@ Each element of `persons[]`:
 | `bbox.x` / `bbox.y` | number | normalized 0–1 | **Top-left corner** of the box, relative to `frame_width`x`frame_height` (letterbox already corrected) |
 | `bbox.w` / `bbox.h` | number | normalized 0–1 | Box size, same reference |
 | `velocity.vx` / `velocity.vy` | number | normalized/s | Velocity components |
-| `velocity.speed_m_s` | number | m/s | Estimated real-world speed (assumes 1.7 m person height) |
+| `velocity.speed_m_s` | number | m/s | Estimated real-world speed (assumes 1.7 m person height). Far too low for people walking toward or away from the camera |
 | `state` | string | see Overview | Dwell state |
 | `dwell_duration` | number | seconds | Time stationary in the current dwell episode |
 

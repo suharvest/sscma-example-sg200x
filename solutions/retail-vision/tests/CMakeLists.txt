@@ -21,3 +21,12 @@ endfunction()
 
 add_tracker_test(retail-vision retail_vision)
 add_tracker_test(yolo-detector yolo)
+
+# The fixtures and tracker_fixture_test.cpp come from
+# https://github.com/Seeed-Solution/retail-vision, whose trackers run the same files.
+file(GLOB fixtures ${CMAKE_CURRENT_LIST_DIR}/fixtures/*.json)
+add_executable(tracker_fixture_test ${CMAKE_CURRENT_LIST_DIR}/tracker_fixture_test.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../main/person_tracker.cpp)
+target_include_directories(tracker_fixture_test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/stub
+    ${CMAKE_CURRENT_LIST_DIR}/../main ${CMAKE_CURRENT_LIST_DIR}/../../../components/json)
+add_test(NAME tracker_fixtures COMMAND tracker_fixture_test ${fixtures})

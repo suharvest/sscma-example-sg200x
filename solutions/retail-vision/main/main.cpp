@@ -437,7 +437,14 @@ static void on_frame(af::App& app, const af::VideoFrame& frame, af::Result& r) {
     // returns. Fed from the raw detections rather than the tracker output so a
     // person is masked on the frame they first appear, without waiting for the
     // track to be confirmed.
-    if (g_privacy_blur) {
+    //
+    // Switched off, onDetection() still composites an empty mask, which costs
+    // about 60 ms per frame, so it is called once more to clear the mask and
+    // then not until the console switches it on again.
+    static bool s_mask_live = false;
+    const bool mask_on = g_privacy_blur && g_privacy_blur->enabled();
+    if (mask_on || s_mask_live) {
+        s_mask_live = mask_on;
         /* fromCenter: PersonDetector passes the model's centre xy through,
          * same as the overlay path reads it. */
         std::vector<geometry::InferBox> boxes;

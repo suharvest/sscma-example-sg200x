@@ -190,12 +190,13 @@ Camera → YOLOv11n detect → PersonTracker.update → ZoneMetrics.update → M
 ### Tracking Logic (aligned with UA VisionStream)
 
 - **Two-pass matching**: IoU with velocity-predicted position, then center-distance fallback for recently lost tracks
-- **Entry**: counted when a new track is created
-- **Exit**: counted when a lost track expires near frame edge (velocity-aware classification)
+- **Entry line** (optional): a person counts once the foot point has been on the other side for 0.2 s. A standing person whose box wobbles over the line, or a box cut short for a frame or two, does not count. A person hidden while crossing is carried on at the last speed for up to 3 s and still counts
+- **Entry without a line**: counted when a new track is created. People who hide each other can get a new track and are counted again, so draw an entry line where the number matters
+- **Exit without a line**: counted when a lost track expires near frame edge (velocity-aware classification)
 - **Edge loss** (near edge + moving toward edge): short buffer (0.5s), then exit
 - **Center loss** (mid-frame disappearance): long buffer (3s), no exit count (likely occlusion)
-- **Velocity**: EMA-smoothed (alpha=0.08) with adaptive sudden-stop detection (alpha=0.6)
-- **Speed m/s**: `(speed_px_s / bbox_height_px) * avg_person_height_m`
+- **Velocity**: measured over 0.2 s and smoothed (alpha=0.5 per sample, 0.6 on a sudden stop or start)
+- **Speed m/s**: `(speed_px_s / bbox_height_px) * avg_person_height_m`. An estimate from image motion: it reads far too low for people walking toward or away from the camera. The dwell states use px/s, not this value
 - **Stationary frame decay**: gradual decay tolerates brief gestures without resetting dwell timer
 
 ### Letterbox Coordinate Correction
