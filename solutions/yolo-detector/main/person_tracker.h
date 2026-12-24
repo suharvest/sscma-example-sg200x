@@ -155,7 +155,6 @@ private:
     TrackerConfig config_;
     std::map<int, TrackedPerson> tracks_;
     int next_track_id_ = 0;
-    float last_update_time_ = 0.0f;
 
     // Optional counting zone (empty = whole frame)
     std::vector<geom::Point> count_zone_;

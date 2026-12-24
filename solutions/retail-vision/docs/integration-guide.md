@@ -122,7 +122,7 @@ Each message is a single JSON object:
 | `bbox.height` | integer | Bounding box height in pixels |
 | `velocity.vx` | float | Horizontal velocity (normalized per frame width, per second) |
 | `velocity.vy` | float | Vertical velocity (normalized per frame height, per second) |
-| `velocity.speed_m_s` | float | Estimated walking speed in meters per second |
+| `velocity.speed_m_s` | float | Estimated walking speed in meters per second. Far too low for people walking toward or away from the camera |
 | `state` | string | Dwell state (see below) |
 | `dwell_duration` | float | Time in current dwell state (seconds) |
 
@@ -141,7 +141,9 @@ The state machine transitions: `transient` → `dwelling` → `engaged` → `ass
 
 #### Entry / Exit Counting
 
-- **Entry**: incremented when a new person track is created.
+With an entry line, each person is counted once the foot point has been on the other side for 0.2 s. Without one:
+
+- **Entry**: incremented when a new person track is created. People who hide each other can be counted more than once; draw an entry line where the number matters.
 - **Exit**: incremented when a track expires near the frame edge with velocity pointing outward. Tracks that disappear mid-frame (likely occlusion) do not increment exit count.
 - Both counters are cumulative since service start and do not reset within the rolling window.
 

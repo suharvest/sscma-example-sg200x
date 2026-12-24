@@ -65,7 +65,7 @@
 | `avg_dwell_time` | number（秒） | 窗口内结束轨迹的平均驻留总时长 |
 | `avg_engagement_time` | number（秒） | 窗口内结束轨迹的平均 engaged+ 时长 |
 | `avg_velocity` | number（m/s） | 窗口内结束轨迹的平均移动速度 |
-| `entry_count` / `exit_count` | integer | 自应用启动起累计的进/出人次（重启归零） |
+| `entry_count` / `exit_count` | integer | 自应用启动起累计的进/出人次（重启归零）。没画进出线时，互相遮挡的人可能被重复计数；要准确人数请画线 |
 
 `persons[]` 每个元素：
 
@@ -76,7 +76,7 @@
 | `bbox.x` / `bbox.y` | number | 归一化 0–1 | 框**左上角**坐标，参照 `frame_width`x`frame_height`（letterbox 已校正） |
 | `bbox.w` / `bbox.h` | number | 归一化 0–1 | 框宽高，同一参照系 |
 | `velocity.vx` / `velocity.vy` | number | 归一化/秒 | 速度分量 |
-| `velocity.speed_m_s` | number | m/s | 估算的真实移动速度（按 1.7 m 身高假设） |
+| `velocity.speed_m_s` | number | m/s | 估算的真实移动速度（按 1.7 m 身高假设）。正对或背对镜头走动时会严重偏低 |
 | `state` | string | 见概述 | 驻留状态 |
 | `dwell_duration` | number | 秒 | 当前驻留片段的静止时长 |
 
