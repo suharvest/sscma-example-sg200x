@@ -157,7 +157,7 @@ sscma-node 兼容格式，每推理帧一条消息：
 | 级 | 模型 | 文件 | 作用 |
 |---|---|---|---|
 | 1 | `yolov8n-face` | `/userdata/local/models/yolov8n_face_cv181x_int8.cvimodel` | 人脸检测（INT8）——产出 `bbox`、`confidence`、跟踪 `id` |
-| 2 | `dex-mnv2` | `/userdata/local/models/dex_age_gender_mnv2_160_int8.cvimodel` | 逐人脸裁剪的连续年龄（0–100）与性别（INT8，160x160）。在 `/etc/face-analysis.conf` 设 `GENDERAGE_MODEL=/userdata/local/models/fairface_int8.cvimodel` 可改用 FairFace（9 个年龄区间 + 种族） |
+| 2 | `dex-race-mnv2` | `/userdata/local/models/dex_race_mnv2_160_int8.cvimodel` | 逐人脸裁剪的连续年龄（0–100）、性别与 7 类人种（INT8，160x160）。在 `/etc/face-analysis.conf` 设 `GENDERAGE_MODEL=/userdata/local/models/fairface_int8.cvimodel` 可改用 FairFace（9 个年龄区间） |
 | 3 | `hsemotion` | `/userdata/local/models/enet_b0_8_best_afew_cv181x_bf16.cvimodel` | 情绪，逐人脸裁剪的 AffectNet 8 类（BF16） |
 
 情绪推理默认每隔一帧跑一次；其间复用缓存结果。

@@ -138,8 +138,9 @@ AgeGenderRaceRunner::ModelFormat AgeGenderRaceRunner::detectModelFormat() const 
     if (total == 18) return ModelFormat::FairFace;
     // InsightFace: 3 elements (2 gender logits + 1 age)
     if (total == 3) return ModelFormat::InsightFace;
-    // DexAttribute: 103 elements (2 gender logits + 101 DEX age)
-    if (total == 103) return ModelFormat::DexAttribute;
+    // DexAttribute: 103 elements (2 gender logits + 101 DEX age), or 110 with
+    // the optional 7-class race head that parseOutputsDex() reads.
+    if (total == 103 || total == 110) return ModelFormat::DexAttribute;
 
     return ModelFormat::Unknown;
 }
@@ -659,8 +660,32 @@ bool AgeGenderRaceRunner::parseOutputsDex(AgeGenderRaceResult& out) {
     out.continuous_age_float = expected_age;
     out.age_variance = age_var;
     out.age_score = std::max(0.1f, 1.0f - std::min(1.0f, age_var / 80.0f));
-    out.race = -1;
-    out.race_score = 0.0f;
+    if (vals.size() >= 110) {
+        // Optional 7-class FairFace race head: vals[103..109]
+        float max_r = vals[103];
+        for (int i = 1; i < 7; ++i) {
+            if (vals[103 + i] > max_r) max_r = vals[103 + i];
+        }
+        float sum_r = 0.0f;
+        for (int i = 0; i < 7; ++i) {
+            out.race_probs[i] = std::exp(vals[103 + i] - max_r);
+            sum_r += out.race_probs[i];
+        }
+        int best_r = 0;
+        float best_rp = 0.0f;
+        for (int i = 0; i < 7; ++i) {
+            out.race_probs[i] /= sum_r;
+            if (out.race_probs[i] > best_rp) {
+                best_rp = out.race_probs[i];
+                best_r = i;
+            }
+        }
+        out.race = best_r;
+        out.race_score = best_rp;
+    } else {
+        out.race = -1;
+        out.race_score = 0.0f;
+    }
     out.is_fairface = false;
     out.is_dex = true;
     out.ok = (out.gender >= 0);

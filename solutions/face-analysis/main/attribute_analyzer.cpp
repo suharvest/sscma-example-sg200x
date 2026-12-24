@@ -249,8 +249,11 @@ std::vector<AnalyzedFace> AttributeAnalyzer::analyzeAll(
                     evidence_.add(tid, AttributeEvidence::HEAD_GENDER, agr.gender_probs, 2);
                     evidence_.add(tid, AttributeEvidence::HEAD_AGE, agr.age_probs, 9);
                 } else if (agr.is_dex) {
-                    // Gender: accumulate into the track's evidence; written back below.
+                    // Gender (and optional 110-dim Race): accumulate into the track's evidence.
                     evidence_.add(tid, AttributeEvidence::HEAD_GENDER, agr.gender_probs, 2);
+                    if (agr.race >= 0) {
+                        evidence_.add(tid, AttributeEvidence::HEAD_RACE, agr.race_probs, 7);
+                    }
 
                     // Age: EMA over frames whose DEX variance passes the gate.
                     // An unreliable frame neither seeds nor moves the track.
@@ -332,6 +335,12 @@ std::vector<AnalyzedFace> AttributeAnalyzer::analyzeAll(
         } else if (agr_is_dex_) {
             analyzed.attributes.is_fairface = false;
             analyzed.attributes.is_dex = true;
+            const Verdict vr = evidence_.verdict(tid, AttributeEvidence::HEAD_RACE);
+            if (vr.index >= 0) {
+                analyzed.attributes.race_bin = vr.index;
+                analyzed.attributes.race_label = getRaceLabel(vr.index);
+                analyzed.attributes.race_confidence = vr.confidence;
+            }
             const Verdict vg = evidence_.verdict(tid, AttributeEvidence::HEAD_GENDER);
             if (vg.index >= 0) {
                 analyzed.attributes.gender = (vg.index == 1) ? "male" : "female";

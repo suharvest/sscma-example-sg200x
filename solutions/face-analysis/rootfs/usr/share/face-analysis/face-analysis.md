@@ -157,7 +157,7 @@ This application has **no switchable models** (`setModel` is not applicable). It
 | Stage | Model | File | Role |
 |---|---|---|---|
 | 1 | `yolov8n-face` | `/userdata/local/models/yolov8n_face_cv181x_int8.cvimodel` | Face detection (INT8) — produces `bbox`, `confidence`, tracking `id` |
-| 2 | `dex-mnv2` | `/userdata/local/models/dex_age_gender_mnv2_160_int8.cvimodel` | Continuous age (0–100) and gender per face crop (INT8, 160x160). Set `GENDERAGE_MODEL=/userdata/local/models/fairface_int8.cvimodel` in `/etc/face-analysis.conf` to use FairFace (9 age bins + race) instead |
+| 2 | `dex-race-mnv2` | `/userdata/local/models/dex_race_mnv2_160_int8.cvimodel` | Continuous age (0–100), gender, and 7-class race per face crop (INT8, 160x160). Set `GENDERAGE_MODEL=/userdata/local/models/fairface_int8.cvimodel` in `/etc/face-analysis.conf` to use FairFace (9 age bins) instead |
 | 3 | `hsemotion` | `/userdata/local/models/enet_b0_8_best_afew_cv181x_bf16.cvimodel` | Emotion, AffectNet 8-class per face crop (BF16) |
 
 Emotion inference runs every 2nd frame by default; cached results are reused in between.

@@ -26,7 +26,7 @@
     },
     {
       "name": "dex-mnv2",
-      "path": "/userdata/local/models/dex_age_gender_mnv2_160_int8.cvimodel",
+      "path": "/userdata/local/models/dex_race_mnv2_160_int8.cvimodel",
       "task": "age-gender"
     },
     {
@@ -35,6 +35,6 @@
       "task": "emotion"
     }
   ],
-  "version": "0.6.0",
+  "version": "0.6.3",
   "author": "Seeed Studio"
 }

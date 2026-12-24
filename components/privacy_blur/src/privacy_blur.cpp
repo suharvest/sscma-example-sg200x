@@ -979,7 +979,9 @@ void PrivacyBlur::applyRegions(const std::vector<BlurBox>& boxes,
         a.unChnAttr.stOverlayChn.u32Layer     = 0;
 
         const int n = std::min((int)boxes.size(), capacity_);
-        const bool drawn = (frame != nullptr)
+        /* Nothing to hide: the region is hidden below, so clearing and
+         * uploading a full-size bitmap first would only cost time. */
+        const bool drawn = (frame != nullptr) && n > 0
             && renderPixelated(boxes, n, frame, target_w, target_h, offset_x, offset_y);
         if (frame != nullptr) tile_uploaded_[0] = drawn;
 
