@@ -31,14 +31,13 @@ void updateTexture(LivenessState& state, float ensemble_mean, const LivenessConf
 }
 
 float normalizedMotion(float residual, float correlation, const LivenessConfig& cfg) {
-    // Magnitude gate: how far the post-similarity residual sits above the
-    // detector's own jitter floor.
+    // Magnitude: how far the post-similarity residual sits above the detector's
+    // own jitter floor. Structure: detector noise decorrelates between frames,
+    // facial motion does not. The two count equally.
+    if (residual <= cfg.motion_noise_floor) return 0.f;
     const float magnitude = ramp(residual, cfg.motion_noise_floor, cfg.motion_high);
-    // Structure gate: independent per-point detector noise decorrelates across
-    // points, genuine facial motion does not. Both gates must open, so pure
-    // jitter (large residual, near-zero correlation) scores ~0.
     const float structure = ramp(correlation, cfg.correlation_low, cfg.correlation_high);
-    return clamp01(magnitude * structure);
+    return 0.5f * (magnitude + structure);
 }
 
 MotionFeatures updateMotion(LivenessState& state, uint64_t ts_ms, const Landmarks5& kps,
@@ -185,42 +184,83 @@ bool updateBlink(LivenessState& state, bool have_ear, float ear, const LivenessC
     state.has_ear = true;
     state.ear = ear;
 
-    if (ear < cfg.ear_threshold) {
+    std::vector<float> seen(state.ears.begin(), state.ears.end());
+    state.ears.push_back(ear);
+    if (state.ears.size() > kMaxEarSamples) state.ears.pop_front();
+    if (seen.size() < kMinEarSamples) return false;
+    std::sort(seen.begin(), seen.end());
+    const size_t mid = seen.size() / 2;
+    const float usual = seen.size() % 2 ? seen[mid] : (seen[mid - 1] + seen[mid]) / 2.f;
+
+    if (ear < cfg.ear_closed_ratio * usual) {
         state.closed_samples++;
-        if (state.closed_samples > cfg.blink_max_samples) {
-            // Sustained closure: drowsiness, occlusion or a photo of closed
-            // eyes. Not a blink, and it must not become one when the eyes
-            // eventually reopen.
-            state.closure_overlong = true;
-        }
         return false;
     }
+    if (ear < cfg.ear_open_ratio * usual) return false;  // half open: neither
 
+    // Open eyes on both sides of a short closure. A longer one is drowsiness,
+    // occlusion or a photo of closed eyes.
     const int closed = state.closed_samples;
-    const bool overlong = state.closure_overlong;
+    const bool blinked = state.eyes_were_open && closed >= cfg.blink_min_samples &&
+                         closed <= cfg.blink_max_samples;
     state.closed_samples = 0;
-    state.closure_overlong = false;
-
-    if (!overlong && closed >= cfg.blink_min_samples && closed <= cfg.blink_max_samples) {
-        state.blink_seen = true;   // latched for the lifetime of the track
+    state.eyes_were_open = true;
+    if (blinked) {
+        state.blink_seen = true;   // latched until its activity expires
         state.blink_this_frame = true;
-        return true;
     }
-    return false;
+    return blinked;
 }
 
-LivenessResult fuseLiveness(LivenessState& state, uint64_t now_ms, const LivenessConfig& cfg) {
-    LivenessResult r;
-    r.blink = state.blink_seen;
-    if (state.has_texture) {
-        r.has_texture = true;
-        r.texture = state.texture_ema;
+namespace {
+
+// Weighted texture/motion/depth verdict before the activity requirement.
+void fuseEvidence(LivenessState& state, bool motion_usable, bool timed_out,
+                  const LivenessConfig& cfg) {
+    state.has_score = true;
+    state.score = state.texture_ema;
+
+    // The veto runs before blink and hysteresis: no amount of movement turns a
+    // surface the texture head rejects into a face.
+    if (state.texture_ema < cfg.texture_spoof_max) {
+        state.decision = "spoof";
+        state.reason = "texture_spoof";
+        return;
     }
-    if (state.motion.valid) {
-        r.has_motion = true;
-        r.motion = state.motion.score;
+    if (!motion_usable && !timed_out && !state.blink_seen) {
+        state.decision = "pending";
+        state.reason = "awaiting_motion";
+        return;
     }
 
+    const float w_t = std::max(0.f, cfg.w_texture);
+    const float w_m = motion_usable ? std::max(0.f, cfg.w_motion) : 0.f;
+    const float w_d = (cfg.depth_enabled && state.has_depth) ? std::max(0.f, cfg.w_depth) : 0.f;
+    const float wsum = w_t + w_m + w_d;
+    float base = wsum > 0.f ? (w_t * state.texture_ema + w_m * state.motion.score +
+                               w_d * state.depth_score) / wsum
+                            : state.texture_ema;
+    if (state.blink_seen) base += std::max(0.f, cfg.blink_bonus);
+    state.score = clamp01(base);
+
+    if (state.decision == "live") {
+        if (state.score < cfg.t_spoof) state.decision = "spoof";
+    } else if (state.decision == "spoof") {
+        if (state.score >= cfg.t_live) state.decision = "live";
+    } else if (state.score >= cfg.t_live) {
+        state.decision = "live";
+    } else if (state.score < cfg.t_spoof) {
+        state.decision = "spoof";
+    }
+    state.reason = state.decision == "pending" ? "hysteresis_band"
+                   : motion_usable             ? "fused"
+                   : state.blink_seen          ? "blink"
+                                               : "texture_timeout";
+}
+
+}  // namespace
+
+LivenessResult fuseLiveness(LivenessState& state, uint64_t now_ms, const LivenessConfig& cfg) {
     if (!state.started) {
         state.started = true;
         state.first_seen_ms = now_ms;
@@ -229,83 +269,46 @@ LivenessResult fuseLiveness(LivenessState& state, uint64_t now_ms, const Livenes
     const bool timed_out =
         elapsed_ms >= static_cast<uint64_t>(std::max(0.f, cfg.timeout_sec) * 1000.f);
 
-    // Gate 1: too few texture samples to say anything at all. Note this is a
-    // gate on the verdict only -- motion and blink keep accumulating.
+    // Motion counts only once its residual clears the detector noise floor.
+    const bool motion_usable =
+        state.motion.valid && state.motion.residual > cfg.motion_noise_floor;
+    state.moving_frames = motion_usable ? state.moving_frames + 1 : 0;
+    if (state.moving_frames >= cfg.activity_frames ||
+        (state.blink_seen && !state.blink_counted)) {
+        state.has_activity = true;
+        state.activity_ms = now_ms;
+    }
+    state.blink_counted = state.blink_seen;
+
     if (state.texture_samples < cfg.min_samples) {
         state.decision = "pending";
         state.has_score = false;
         state.reason = "insufficient_samples";
-        r.decision = state.decision;
-        r.has_score = false;
-        r.reason = state.reason;
-        return r;
-    }
-
-    // Motion counts only once its residual clears the detector noise floor.
-    const bool motion_usable =
-        state.motion.valid && state.motion.residual > cfg.motion_noise_floor;
-
-    const float w_t = std::max(0.f, cfg.w_texture);
-    const float w_m = motion_usable ? std::max(0.f, cfg.w_motion) : 0.f;
-    const float w_d = (cfg.depth_enabled && state.has_depth) ? std::max(0.f, cfg.w_depth) : 0.f;
-    float wsum = w_t + w_m + w_d;
-    if (!(wsum > 0.f)) wsum = 1.f;
-
-    float base = (w_t * state.texture_ema + w_m * state.motion.score +
-                  w_d * state.depth_score) / wsum;
-    // A blink is the strongest single piece of passive evidence available, so it
-    // is added as a bonus rather than as a weighted term: with the default bonus
-    // of 1.0 the score saturates and the verdict cannot be dragged back below
-    // T_spoof by a middling texture reading.
-    if (state.blink_seen) base += std::max(0.f, cfg.blink_bonus);
-    const float score = clamp01(base);
-
-    r.has_score = true;
-    r.score = score;
-
-    if (state.blink_seen) {
-        state.decision = "live";
-        state.reason = "blink";
-    } else if (!motion_usable && !timed_out) {
-        // Still inside the observation window with no usable motion: withhold a
-        // verdict rather than judging on texture alone this early.
-        state.decision = "pending";
-        state.has_score = true;
-        state.score = score;
-        state.reason = "awaiting_motion";
-        r.decision = state.decision;
-        r.reason = state.reason;
-        return r;
     } else {
-        // Hysteresis. Absence of motion at timeout is explicitly NOT a penalty:
-        // `base` above already renormalized the weights over the evidence that
-        // actually exists, so a still subject is judged on texture (+ depth).
-        const std::string prev = state.decision;
-        if (prev == "live") {
-            state.decision = score < cfg.t_spoof ? "spoof" : "live";
-        } else if (prev == "spoof") {
-            state.decision = score > cfg.t_live ? "live" : "spoof";
-        } else {
-            if (score >= cfg.t_live) {
-                state.decision = "live";
-            } else if (score <= cfg.t_spoof) {
-                state.decision = "spoof";
-            } else {
-                state.decision = "pending";
-            }
-        }
-        if (state.decision == "pending") {
-            state.reason = "hysteresis_band";
-        } else if (!motion_usable) {
-            state.reason = "texture_timeout";
-        } else {
-            state.reason = "fused";
+        fuseEvidence(state, motion_usable, timed_out, cfg);
+        // A clock that went backwards makes the evidence undatable: expired.
+        const bool active =
+            state.has_activity && now_ms >= state.activity_ms &&
+            now_ms - state.activity_ms <=
+                static_cast<uint64_t>(std::max(0.f, cfg.activity_ttl_sec) * 1000.f);
+        if (state.decision == "live" && !active) {
+            state.decision = "pending";
+            state.reason = "no_motion";
+            // The latched blink has expired with it; the next one counts again.
+            state.blink_seen = false;
+            state.blink_counted = false;
         }
     }
 
-    state.has_score = true;
-    state.score = score;
+    LivenessResult r;
+    r.blink = state.blink_seen;
+    r.has_texture = state.has_texture;
+    if (r.has_texture) r.texture = state.texture_ema;
+    r.has_motion = state.motion.valid;
+    if (r.has_motion) r.motion = state.motion.score;
     r.decision = state.decision;
+    r.has_score = state.has_score;
+    if (r.has_score) r.score = state.score;
     r.reason = state.reason;
     return r;
 }

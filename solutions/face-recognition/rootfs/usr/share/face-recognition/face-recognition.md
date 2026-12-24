@@ -33,6 +33,11 @@ agree on it.
 `live` / `liveness_score` are `null` when the anti-spoof stage did not run, so a
 consumer can tell "not checked" from "checked and failed".
 
+With liveness on, `live` stays `null` until the face has moved or blinked, so
+somebody standing perfectly still waits until they do. Liveness lowers the risk
+of a photo or a screen being accepted; it does not remove it. Where that matters,
+ask for a second factor such as a PIN or a card.
+
 ## Commands
 
 Publish to `recamera/face-recognition/cmd`, read the reply on
